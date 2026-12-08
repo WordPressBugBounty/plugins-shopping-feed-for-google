@@ -11,6 +11,16 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
         const ABANDONED_HOOK = 'gsf_process_abandoned_customers';
         const WEBHOOK_CACHE_KEY = 'gsf_has_active_webhook';
         const WEBHOOK_CACHE_TTL = 12 * HOUR_IN_SECONDS;
+
+        // Limits that keep the tracked-sessions option small (it used to grow without limit)
+        const MAX_SESSIONS = 5000; // keep only the newest N sessions
+        const SESSION_MAX_AGE = 2 * DAY_IN_SECONDS; // drop sessions not seen for this long
+        const WRITE_THROTTLE = 60; // do not rewrite the option for the same session more often than this
+
+        // One-time cleanup of the old autoloaded option on existing stores
+        const CLEANUP_FLAG = 'gsf_abandoned_sessions_cleanup_version';
+        const CLEANUP_VERSION = '1';
+
         public function __construct() {
             // Add webhooks
             add_filter( 'woocommerce_webhook_topics', [ $this, 'gsf_wp_webhook_topics' ], 10, 1 );
@@ -42,11 +52,65 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
         public function gsf_clear_webhook_cache() {
             delete_transient( self::WEBHOOK_CACHE_KEY );
 
-            // Re-check immediately: if the last active webhook is gone, drop the cron.
+            // Re-check immediately: if the last active webhook is gone, drop the cron
+            // and the tracked sessions (nothing will process them any more).
             if ( ! $this->gsf_has_active_webhook() ) {
                 self::gsf_unschedule_abandoned_cron();
+                self::gsf_delete_abandoned_sessions();
             }
 
+        }
+
+        // Delete the tracked-sessions option if it exists.
+        // Static so plugin deactivation can call it without booting the class.
+        public static function gsf_delete_abandoned_sessions() {
+            if ( false !== get_option( self::ABANDONED_KEY, false ) ) {
+                delete_option( self::ABANDONED_KEY );
+            }
+        }
+
+        // Remove stale entries, keep only the newest MAX_SESSIONS, and save the option
+        // with autoload off so it is not loaded on every page (alloptions).
+        private static function gsf_save_abandoned_sessions( $sessions ) {
+            if ( ! is_array( $sessions ) ) {
+                $sessions = [];
+            }
+
+            $now      = time();
+            $sessions = array_filter( $sessions, function ( $last_update ) use ( $now ) {
+                return ( $now - (int) $last_update ) < self::SESSION_MAX_AGE;
+            } );
+
+            if ( count( $sessions ) > self::MAX_SESSIONS ) {
+                arsort( $sessions, SORT_NUMERIC ); // newest first, keys kept
+                $sessions = array_slice( $sessions, 0, self::MAX_SESSIONS, true );
+            }
+
+            if ( empty( $sessions ) ) {
+                self::gsf_delete_abandoned_sessions();
+                return;
+            }
+
+            // Passing autoload=false also switches an existing autoloaded option off (value changes on each save)
+            update_option( self::ABANDONED_KEY, $sessions, false );
+        }
+
+        // Runs once per store: trim the option left by older versions and re-save it with autoload off.
+        private function gsf_maybe_cleanup_abandoned_sessions() {
+            if ( get_option( self::CLEANUP_FLAG ) === self::CLEANUP_VERSION ) {
+                return;
+            }
+
+            $sessions = get_option( self::ABANDONED_KEY, false );
+            if ( false !== $sessions ) {
+                // Delete first so the option is re-added with autoload off even if the trimmed value is unchanged
+                delete_option( self::ABANDONED_KEY );
+                if ( $this->gsf_has_active_webhook() ) {
+                    self::gsf_save_abandoned_sessions( $sessions );
+                }
+            }
+
+            update_option( self::CLEANUP_FLAG, self::CLEANUP_VERSION );
         }
 
         public function gsf_wp_webhook_topics($topics) {
@@ -120,10 +184,13 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
         }
 
         public function schedule_gsf_cron() {
+            $this->gsf_maybe_cleanup_abandoned_sessions();
+
             if ( ! function_exists( 'as_schedule_recurring_action' ) ) return;
 
             if ( ! $this->gsf_has_active_webhook() ) {
                 self::gsf_unschedule_abandoned_cron();
+                self::gsf_delete_abandoned_sessions();
                 return;
             }
 
@@ -138,27 +205,44 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
             if (!$session) return;
             if (!$session->cart) return;
 
-            $session_id = $session->get_customer_id() ?: $session->get_session_cookie()[0];
-            $last_update = time();
+            $session_id = $session->get_customer_id();
+            if ( empty( $session_id ) ) {
+                $cookie     = $session->get_session_cookie();
+                $session_id = is_array( $cookie ) && isset( $cookie[0] ) ? $cookie[0] : '';
+            }
+            if ( empty( $session_id ) ) return;
 
-            // Fetch existing option
-            WC()->session->set('gsf_session_id',$session_id);
-            $abandoned_sessions = get_option(self::ABANDONED_KEY, []);
-            $abandoned_sessions[$session_id] = $last_update;
+            // Kept for every cart so the order can be linked back to the session
+            $session->set( 'gsf_session_id', $session_id );
 
-            // Save back to options
-            update_option(self::ABANDONED_KEY, $abandoned_sessions);
+            // Only track sessions when an abandoned-customer webhook will process them
+            if ( ! $this->gsf_has_active_webhook() ) return;
+
+            $now                = time();
+            $abandoned_sessions = get_option( self::ABANDONED_KEY, [] );
+            if ( ! is_array( $abandoned_sessions ) ) {
+                $abandoned_sessions = [];
+            }
+
+            // This event fires on many requests; skip the write if this session was saved moments ago
+            if ( isset( $abandoned_sessions[ $session_id ] ) && ( $now - (int) $abandoned_sessions[ $session_id ] ) < self::WRITE_THROTTLE ) {
+                return;
+            }
+
+            $abandoned_sessions[ $session_id ] = $now;
+            self::gsf_save_abandoned_sessions( $abandoned_sessions );
         }
 
         public function process_abandoned_customers(){
             // No active webhook: stop the recurring chain instead of idling every 5 minutes.
             if ( ! $this->gsf_has_active_webhook() ) {
                 self::gsf_unschedule_abandoned_cron();
+                self::gsf_delete_abandoned_sessions();
                 return;
             }
 
             $abandoned_sessions = get_option(self::ABANDONED_KEY, []);
-            if (empty($abandoned_sessions)) return;
+            if (empty($abandoned_sessions) || ! is_array($abandoned_sessions)) return;
 
             $ready_sessions = [];
 
@@ -185,8 +269,12 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
                     continue;
                 }
 
-                if (!isset($session_data['cart']) || empty($session_data['cart'])) continue;
-                if (!isset($session_data['customer']) || empty($session_data['customer'])) continue;
+                // Nothing to report (empty cart / no customer): stop tracking it.
+                // If the visitor comes back and updates the cart, it is tracked again.
+                if ( empty( $session_data['cart'] ) || empty( $session_data['customer'] ) ) {
+                    unset($abandoned_sessions[$session_id]);
+                    continue;
+                }
 
                 // Fingerprint of the cart contents for this session
                 $session_cart_hash = md5( maybe_serialize( $session_data['cart'] ) );
@@ -203,8 +291,8 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
                 unset($abandoned_sessions[$session_id]);
             }
 
-            // Save back updated option
-            update_option(self::ABANDONED_KEY, $abandoned_sessions);
+            // Save back updated option (also drops old entries and keeps autoload off)
+            self::gsf_save_abandoned_sessions( $abandoned_sessions );
         }
 		
 		public function gsf_modify_webhook_payload($payload, $resource, $resource_id, $webhook_id) {
@@ -271,7 +359,12 @@ if ( ! class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
             $session = WC()->session;
             if ( $session ) {
                 $session_id = WC()->session->get( 'gsf_session_id' );
-                update_post_meta($order_id, '_gsf_session_id',$session_id);
+                // Use the order API so the meta is saved in the active order storage (HPOS or posts)
+                $order = wc_get_order( $order_id );
+                if ( $order ) {
+                    $order->update_meta_data( '_gsf_session_id', $session_id );
+                    $order->save();
+                }
             }
         }
 

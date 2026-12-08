@@ -22,6 +22,7 @@ if ( function_exists( 'as_unschedule_all_actions' ) ) {
 delete_transient( 'gsf_has_active_webhook' );
 delete_transient( 'gsf_has_active_category_webhook' );
 delete_option( 'gsf_wp_abandoned_customer_sessions' );
+delete_option( 'gsf_abandoned_sessions_cleanup_version' );
 
 delete_metadata( 'post', 0, 'gsfwc_product_feed_status', '', true );
 update_option('wp_gsf_plugin_status_update', "");

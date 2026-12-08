@@ -225,6 +225,22 @@ function addAdminMenuGSF() {
     );
     add_submenu_page(
         $menu_slug,
+        'Settings',
+        'Settings',
+        $capability,
+        $menu_slug.'#/settings/sync-settings-from-woocommerce',
+        $function
+    );
+    add_submenu_page(
+        $menu_slug,
+        'Integrations',
+        'Integrations',
+        $capability,
+        $menu_slug.'#/integrations',
+        $function
+    );
+    add_submenu_page(
+        $menu_slug,
         'Tracking Tags',
         'Tracking Tags',
         $capability,
@@ -272,6 +288,7 @@ function pluginDeactivateGSF(){
     // re-queueing itself in Action Scheduler after the plugin is disabled.
     if ( class_exists( 'WP_GSF_Abandoned_Customers' ) ) {
         WP_GSF_Abandoned_Customers::gsf_unschedule_abandoned_cron();
+        WP_GSF_Abandoned_Customers::gsf_delete_abandoned_sessions();
     }
     delete_transient( 'gsf_has_active_webhook' );
 
@@ -466,8 +483,19 @@ if ( ! function_exists( 'proceedToPurchaseGSF' ) ) {
         $gsfProductOrderData['billing_postcode']   = ($order->get_billing_postcode() != '')?$order->get_billing_postcode():'';
         $gsfProductOrderData['billing_country']    = ($order->get_billing_country() != '')?$order->get_billing_country():'';
         $gsfProductOrderData['order_key']          = ($order->get_order_key() != '')?$order->get_order_key():'';
-        //enhanced conversion tracking 
-        
+        //enhanced conversion tracking
+
+        // New/returning customer flag (saved at checkout, fallback calculate here) - added by DK@20-11-2026
+        $gsf_new_customer = $order->get_meta( '_wp_gsf_new_customer', true );
+        if ( $gsf_new_customer === '' ) {
+          $gsf_new_customer = gsf_is_new_customer( $order );
+          if ( $gsf_new_customer !== '' ) {
+            $order->update_meta_data( '_wp_gsf_new_customer', $gsf_new_customer );
+            $order->save();
+          }
+        }
+        $gsfProductOrderData['new_customer'] = ( $gsf_new_customer === '' ) ? '' : (int) $gsf_new_customer;
+
         callJSFuncGSF($gsfProductOrderData, "proceedToPurchaseGSF");
     }
   }
@@ -1370,8 +1398,58 @@ if (! function_exists('saveOrderMetaGSF')) {
     } else if(isset($_COOKIE['cookieyes-consent']) && !empty($_COOKIE['cookieyes-consent'])){
       $order->update_meta_data('_wp_gsf_consent_method', 'cookieyes');
       $order->update_meta_data('_wp_gsf_user_consent', sanitize_text_field( wp_unslash( $_COOKIE['cookieyes-consent'] ) ));
-    } 
+    }
 
+    // Store new/returning customer flag for Google Ads & GA4 purchase event - added by DK@20-11-2026
+    $gsf_new_customer = gsf_is_new_customer($order);
+    if($gsf_new_customer !== ''){
+      $order->update_meta_data('_wp_gsf_new_customer', $gsf_new_customer);
+    }
+
+  }
+}
+
+if ( ! function_exists( 'gsf_is_new_customer' ) ) {
+  // Returns 1 = new, 0 = returning, '' = unknown (checks customer ID + billing email within lapse window) - added by DK@20-11-2026
+  function gsf_is_new_customer($order){
+    if ( ! $order instanceof WC_Order || ! apply_filters( 'gsf_enable_new_customer_check', true ) ) {
+      return '';
+    }
+    $customer_id = (int) $order->get_customer_id();
+    $email       = trim( (string) $order->get_billing_email() );
+    if ( $customer_id <= 0 && $email === '' ) {
+      return '';
+    }
+
+    $lapse_days = (int) apply_filters( 'gsf_new_customer_lapse_days', 540 );
+    $base_args  = array(
+      'status'       => array( 'wc-processing', 'wc-completed', 'wc-on-hold' ),
+      'exclude'      => $order->get_id() ? array( $order->get_id() ) : array(),
+      'date_created' => '>' . ( time() - $lapse_days * DAY_IN_SECONDS ),
+      'limit'        => 1,
+      'return'       => 'ids',
+    );
+
+    // A: same customer ID, B: same billing email (guest / account created at checkout), C: existing account with this email
+    $customer_ids = array();
+    if ( $customer_id > 0 ) {
+      $customer_ids[] = $customer_id;
+    }
+    if ( $email !== '' ) {
+      $email_user = get_user_by( 'email', $email );
+      if ( $email_user && (int) $email_user->ID !== $customer_id ) {
+        $customer_ids[] = (int) $email_user->ID;
+      }
+    }
+    foreach ( $customer_ids as $cid ) {
+      if ( ! empty( wc_get_orders( array_merge( $base_args, array( 'customer_id' => $cid ) ) ) ) ) {
+        return 0;
+      }
+    }
+    if ( $email !== '' && ! empty( wc_get_orders( array_merge( $base_args, array( 'billing_email' => $email ) ) ) ) ) {
+      return 0;
+    }
+    return 1;
   }
 }
 

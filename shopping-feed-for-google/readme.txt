@@ -4,7 +4,7 @@ Tags: WooCommerce Product Feed, Google Shopping, Google Merchant Center, Convers
 Requires at least: 4.5
 Tested up to: 7.1
 Requires PHP: 7.2
-Stable tag: 5.4.0
+Stable tag: 5.5.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -229,6 +229,11 @@ Yes. Our team reviews your store and provides recommendations to help resolve su
 5. Create and assign Google Shopping promotions in a few clicks
 
 == Changelog ==
+= 5.5.0 =
+* Enhancement: Google, Facebook and Microsoft account connections now use an embedded OAuth flow, so you can connect without leaving the plugin.
+* New: Added the new customer parameter to the Google Ads purchase tag, so purchase events can tell new customers apart from returning ones.
+* Tweak: Other minor improvements to enhance the overall experience.
+
 = 5.4.0 =
 * Added: Google Ads, Microsoft Advertising, and Meta Conversion Tracking management with Google Analytics 4 management to the WordPress Embedded View.
 * Added: Google Ads and Microsoft Advertising Performance Max (PMax) campaign management to the WordPress Embedded View.
@@ -377,5 +382,5 @@ Yes. Our team reviews your store and provides recommendations to help resolve su
 
 == Upgrade Notice ==
 
-= 5.3.2 =
-Upgrade to latest plugin version 5.4.0 now to manage Google, Microsoft, and Meta conversion tracking, GA4 tracking, PMax campaigns, and Advanced Consent Mode directly from your WordPress admin panel.
+= 5.5.0 =
+Upgrade to the latest plugin version (5.5.0) to manage your Google, Facebook, and Microsoft account connections using an embedded OAuth flow. Connect your accounts without leaving the plugin.
