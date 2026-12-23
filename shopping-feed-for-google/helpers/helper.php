@@ -263,6 +263,14 @@ function addAdminMenuGSF() {
         $menu_slug.'#/promotions',
         $function
     );
+    add_submenu_page(
+        $menu_slug,
+        'CML',
+        'CML',
+        $capability,
+        $menu_slug.'#/customer-match-list',
+        $function
+    );
 }
 
 function menuCallbackGSF() {
