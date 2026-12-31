@@ -4,7 +4,7 @@ Tags: WooCommerce Product Feed, Google Shopping, Google Merchant Center, Convers
 Requires at least: 4.5
 Tested up to: 7.2
 Requires PHP: 7.2
-Stable tag: 5.6.0
+Stable tag: 5.6.1
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -229,6 +229,9 @@ Yes. Our team reviews your store and provides recommendations to help resolve su
 5. Create and assign Google Shopping promotions in a few clicks
 
 == Changelog ==
+= 5.6.1 =
+* Fixed: Minor bug fixes and improvements to enhance plugin stability and overall performance.
+
 = 5.6.0 =
 * Added: Google Ads authentication in the WordPress embedded experience.
 * Added: Google Analytics authentication in the WordPress embedded experience.
@@ -388,6 +391,9 @@ Yes. Our team reviews your store and provides recommendations to help resolve su
 * Fix curl timeout error
 
 == Upgrade Notice ==
+
+= 5.6.1 =
+Stability fixes and improvements. Also new since 5.6.0: connect Google Ads and GA4 from your WordPress dashboard, Google sale price suggestions, Meta category recommended attributes and Customer Match Lists.
 
 = 5.6.0 =
 Upgrade to the latest plugin version (5.6.0) to Connect Google Ads and GA4 right from your WordPress dashboard to finish your tracking setup. Sale price suggestions from Google in dashboard. Meta's category recommended attributes and Customer Match Lists are now available embedded plugin.
